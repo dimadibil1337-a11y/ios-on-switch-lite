@@ -22,6 +22,8 @@ extern "C" {
 #include "SwitchBrightness.h"
 #include "TegraPanel.h"
 #include "TegraPanelSteps.h"
+#include "HoagBacklight.h"
+#include "../NativeMobileDisplay/TegraDisplayPower.h"
 #include "../../kits/SwitchMMIO/SwitchMMIOKernel.h"
 #include "../../kits/SwitchMMIO/SwitchMMIOWords.h"
 #include "../../kits/SwitchLock/SwitchLazyLock.h"
@@ -145,6 +147,7 @@ bool gShuttingDown = false;
 
 Sequence gSeq = {};
 volatile uint8_t *gCar = nullptr;
+volatile uint8_t *gHoagPwm = nullptr;
 SwitchMMIOWords gDc, gDsi;
 bool gControlSent = false, gHaveLevel = false;
 unsigned gLevel = 0;
@@ -168,6 +171,64 @@ void publishLevel(unsigned level)
 {
     __atomic_store_n(&gLevel, level, __ATOMIC_RELAXED);
     __atomic_store_n(&gHaveLevel, true, __ATOMIC_RELEASE);
+}
+
+// Only adopt an already-running LCD PWM0. No DSI commands, clock/reset changes,
+ // GPIO, or writes to an unknown panel. All access serialized by gSeqLock.
+bool hoagPwmWord(uint32_t &word)
+{
+    if (!gCar)
+        gCar = switch_mmio_map(kCarPA, 0x1000);
+    if (!gCar)
+        return false;
+    const uint32_t clk = switch_mmio_read32(gCar, CLK_OUT_ENB_L);
+    const uint32_t rst = switch_mmio_read32(gCar, RST_DEVICES_L);
+    if (!(clk & hoag_backlight::pwm_clock) || (rst & hoag_backlight::pwm_clock))
+        return false;
+    if (!gHoagPwm)
+        gHoagPwm = switch_mmio_map(0x7000A000, 0x1000);
+    if (!gHoagPwm)
+        return false;
+    word = switch_mmio_read32(gHoagPwm, 0);
+    return hoag_backlight::ready(clk, rst, word);
+}
+
+int hoagLevel(unsigned level, bool remember, bool shutdown = false)
+{
+    IOLock *lock = ensureSeqLock();
+    if (!lock)
+        return -1;
+    IOLockLock(lock);
+    if (shutdown)
+        gShuttingDown = true;
+    uint32_t word = 0;
+    int result = -1;
+    if ((!gShuttingDown || shutdown) && hoagPwmWord(word)) {
+        const uint32_t next = hoag_backlight::with_level(word, level);
+        switch_mmio_write32(gHoagPwm, 0, next);
+        if ((switch_mmio_read32(gHoagPwm, 0) & hoag_backlight::duty_mask) ==
+            (next & hoag_backlight::duty_mask)) {
+            if (remember)
+                publishLevel(hoag_backlight::from_duty(next));
+            result = 0;
+        }
+    }
+    IOLockUnlock(lock);
+    return result;
+}
+
+int hoagBootLevel()
+{
+    IOLock *lock = ensureSeqLock();
+    if (!lock)
+        return -1;
+    IOLockLock(lock);
+    uint32_t word = 0;
+    const int level = hoagPwmWord(word) ? (int)hoag_backlight::from_duty(word) : -1;
+    if (level >= 0)
+        publishLevel((unsigned)level);
+    IOLockUnlock(lock);
+    return level;
 }
 
 uint64_t frames()
@@ -641,6 +702,16 @@ void prepareBrightnessLocked(unsigned level)
 
 extern "C" int tegra_panel_set_brightness_async(unsigned level, tegra_panel_callback complete, void *ctx)
 {
+    const uint32_t panel = tegra_display_panel_id();
+    if (panel == hoag_backlight::panel) {
+        const int result = hoagLevel(level, true);
+        // Same ABI as queued work: callback outside the panel lock on success.
+        if (!result && complete)
+            complete(ctx, 0);
+        return result;
+    }
+    if (panel != TEGRA_DISPLAY_PANEL_AMS699VC01)
+        return -1;
     if (level > TEGRA_PANEL_BRIGHTNESS_MAX)
         level = TEGRA_PANEL_BRIGHTNESS_MAX;
     IOLock *seqLock = ensureSeqLock();
@@ -670,6 +741,11 @@ extern "C" int tegra_panel_set_brightness_async(unsigned level, tegra_panel_call
 
 extern "C" int tegra_panel_set_brightness(unsigned level)
 {
+    const uint32_t panel = tegra_display_panel_id();
+    if (panel == hoag_backlight::panel)
+        return hoagLevel(level, true);
+    if (panel != TEGRA_DISPLAY_PANEL_AMS699VC01)
+        return -1;
     if (level > TEGRA_PANEL_BRIGHTNESS_MAX)
         level = TEGRA_PANEL_BRIGHTNESS_MAX;
     return runSync([level] {
@@ -682,6 +758,11 @@ extern "C" int tegra_panel_set_brightness(unsigned level)
 
 extern "C" int tegra_panel_power_off(void)
 {
+    const uint32_t panel = tegra_display_panel_id();
+    if (panel == hoag_backlight::panel)
+        return hoagLevel(0, false);
+    if (panel != TEGRA_DISPLAY_PANEL_AMS699VC01)
+        return -1;
     return runSync([] {
         if (!displayRunning())
             return false;
@@ -702,6 +783,11 @@ extern "C" int tegra_panel_power_off(void)
 
 extern "C" int tegra_panel_shutdown_off(void)
 {
+    const uint32_t panel = tegra_display_panel_id();
+    if (panel == hoag_backlight::panel)
+        return hoagLevel(0, false, true);
+    if (panel != TEGRA_DISPLAY_PANEL_AMS699VC01)
+        return -1;
     IOLock *seqLock = ensureSeqLock();
     if (!seqLock || !ensureCmdLock())
         return -1;
@@ -779,6 +865,13 @@ extern "C" int tegra_panel_shutdown_off(void)
 
 extern "C" int tegra_panel_power_on(int level)
 {
+    const uint32_t panel = tegra_display_panel_id();
+    if (panel == hoag_backlight::panel) {
+        const int current = tegra_panel_brightness();
+        return hoagLevel((unsigned)(level >= 0 ? level : current >= 0 ? current : TEGRA_PANEL_BRIGHTNESS_MAX / 2), true);
+    }
+    if (panel != TEGRA_DISPLAY_PANEL_AMS699VC01)
+        return -1;
     return runSync([level] {
         if (!displayRunning())
             return false;
@@ -806,6 +899,11 @@ extern "C" int tegra_panel_power_on(int level)
 
 extern "C" int tegra_panel_boot_brightness(void)
 {
+    const uint32_t panel = tegra_display_panel_id();
+    if (panel == hoag_backlight::panel)
+        return hoagBootLevel();
+    if (panel != TEGRA_DISPLAY_PANEL_AMS699VC01)
+        return -1;
     IOLock *seqLock = ensureSeqLock();
     if (!seqLock)
         return -1;

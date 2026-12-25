@@ -1223,6 +1223,13 @@ extern "C" void switch_rtc_interrupt(void)
         __atomic_store_n(&rtc->alarmFired, true, __ATOMIC_RELEASE);
 }
 
+extern "C" uint32_t tegra_display_panel_id(void);
+
+extern "C" bool switch_power_is_hoag(void)
+{
+    return tegra_display_panel_id() == 0x1020u;
+}
+
 extern "C" int switch_pmic_start(void)
 {
     static bool started;
@@ -1230,6 +1237,12 @@ extern "C" int switch_pmic_start(void)
         return 0;
     started = true;
     reportClocks("at boot");
+    if (switch_power_is_hoag()) {
+        IOLog("SwitchPMIC: Hoag bring-up: preserving bootloader PMIC/EMC settings\n");
+        // Thermal control is required even in the experimental profile.
+        // Leave charger, PMIC GPIO/LDO, oscillator, and CPU/EMC rates as Hekate set them.
+        return switch_thermal_start();
+    }
 
     // Read-only: Horizon keeps its clock in the same RTC, and writing ours would shift it.
     constexpr unsigned rtcMode = 1;

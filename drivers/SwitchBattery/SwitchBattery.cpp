@@ -2790,6 +2790,10 @@ extern "C" bool switch_battery_wake_critical(void)
 
 extern "C" int switch_battery_start(void)
 {
+    if (switch_power_is_hoag()) {
+        IOLog("SwitchBattery: Hoag charger policy not yet qualified; leaving charger untouched\n");
+        return -1;
+    }
     if (__atomic_load_n(&gBatteryService, __ATOMIC_ACQUIRE))
         return 0;
     IOService *resources = IOService::getResourceService();

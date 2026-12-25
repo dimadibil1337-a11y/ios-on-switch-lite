@@ -37,6 +37,7 @@
 #include <os/log.h>
 #include <pexpert/pexpert.h>
 #include "TegraPanel.h"
+#include "../NativeMobileDisplay/TegraDisplayPower.h"
 #include "SwitchBacklightMath.h"
 #include "SwitchBrightness.h"
 #include "../SwitchSuspend/SwitchWake.h"
@@ -156,7 +157,7 @@ OSDictionary *calibration()
 
 extern "C" bool switch_display_power_enabled(void)
 {
-    return !switch_boot_flag("switch-no-sleep");
+    return tegra_display_panel_id() == TEGRA_DISPLAY_PANEL_AMS699VC01 && !switch_boot_flag("switch-no-sleep");
 }
 
 // NOLINTNEXTLINE(misc-use-internal-linkage): OSDefineMetaClassAndStructors needs the class's external linkage

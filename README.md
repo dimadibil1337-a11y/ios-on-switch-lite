@@ -1,3 +1,6 @@
+> [!WARNING]
+> Experimental Hoag/Lite work in this fork is **not installable yet**. See [Lite bring-up status](LITE-BRINGUP.md). The upstream OLED instructions below are retained for attribution, not a Lite setup guide.
+
 <!-- rumdl-disable MD033 MD041 -->
 <a id="readme-top"></a>
 

@@ -1417,7 +1417,7 @@ void SwitchThermal::applyGovernor()
 
 void SwitchThermal::selectProfile()
 {
-    const Profile *want = &kProfiles[switch_power_is_docked() ? 0 : 1];
+    const Profile *want = switch_power_is_hoag() ? &switch_thermal::kHoagBringup : &kProfiles[switch_power_is_docked() ? 0 : 1];
     if (want == profile)
         return;
     const char *was = profile->name;
@@ -2256,16 +2256,19 @@ bool SwitchThermal::start(IOService *provider)
     if (!g5vLock)
         g5vLock = IOSimpleLockAlloc();
     fanPowerOn();
-    setDrive(kSafeDrive);
+    const bool hoag = switch_power_is_hoag();
+    if (hoag)
+        profile = &switch_thermal::kHoagBringup;
+    setDrive(hoag ? 255u : kSafeDrive);
 
-    perfWanted = true;
+    perfWanted = !hoag;
     if (perfTrace) {
         uint64_t until = 0;
         clock_interval_to_deadline(kTraceDelayMS, kMillisecondScale, &until);
         __atomic_store_n(&perfHoldUntil, until, __ATOMIC_RELEASE);
     }
     unsigned noDfll = 0;
-    dfllMode = governed = PE_parse_boot_argn("switch-no-dfll", &noDfll, sizeof(noDfll)) == 0 || noDfll == 0u;
+    dfllMode = governed = !hoag && (PE_parse_boot_argn("switch-no-dfll", &noDfll, sizeof(noDfll)) == 0 || noDfll == 0u);
     evalLock = IOSimpleLockAlloc();
     perfLock = IOLockAlloc();
     const bool i2cFlightOk = i2cFlight.init();

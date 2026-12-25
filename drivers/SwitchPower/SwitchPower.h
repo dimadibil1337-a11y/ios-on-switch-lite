@@ -19,6 +19,9 @@ extern "C" {
 // the MMIO part succeeded).
 int switch_thermal_start(void);
 
+// Hekate identifies the panel from the physical display. Explicitly known Hoag.
+bool switch_power_is_hoag(void);
+
 // With the CPU on the DFLL, moves it back to PLLX so that SwitchPMIC's
 // shut-down/restart I2C5 traffic has the bus to itself; nothing otherwise. Thread context; waits for the thermal work
 // loop.

@@ -32,6 +32,18 @@ constexpr Profile kProfiles[] = {
      {0, 0, 51, 51, 76, 128, 255, 255, 255, 255}},
 };
 
+// VALI official DTB /tfesd dev1 (SoC) and dev2 (board), handheld.
+ // Bring-up uses an earlier, louder full-fan trip than the stock 60 C
+ // curve; no performance boost while thermal calibration is tested.
+constexpr Profile kHoagBringup = {
+    "Hoag bring-up",
+    {5235, 199759},
+    {5594, 209601},
+    {0, 36000, 40000, 43000, 44000, 45000, 46500, 60000, 90000, 100000},
+    {0, 2000, 3900, 2900, 0, 0, 1000, 0, 0, 0},
+    {0, 0, 51, 51, 102, 153, 255, 255, 255, 255}
+};
+
 inline int skin(const int32_t coefficient[2], int milliC)
 {
     return static_cast<int>(

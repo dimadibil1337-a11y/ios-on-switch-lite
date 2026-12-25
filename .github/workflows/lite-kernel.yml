@@ -1,0 +1,39 @@
+name: Lite XNU build (experimental)
+on:
+  push:
+    branches: [lite-bringup]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lite-kernel-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  kernel:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Verify the upstream-pinned SDK
+        run: |
+          xcodebuild -version
+          test -d "$DEVELOPER_DIR"
+          df -h .
+      - name: Compile the modified open-source kernel
+        run: |
+          bazelisk --output_user_root="$RUNNER_TEMP/lite-bazel" build --config=release --jobs=3 //kernel:kernel_unprelinked
+      - name: Collect only raw kernel result (not installable)
+        run: |
+          mkdir -p "$RUNNER_TEMP/lite-kernel"
+          bazelisk --output_user_root="$RUNNER_TEMP/lite-bazel" cquery --config=release --output=files //kernel:kernel_unprelinked | while IFS= read -r f; do
+            if test -f "$f"; then cp "$f" "$RUNNER_TEMP/lite-kernel/"; fi
+          done
+          ls -l "$RUNNER_TEMP/lite-kernel"
+          test -n "$(ls -A "$RUNNER_TEMP/lite-kernel")"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: lite-xnu-unprelinked-not-installable
+          path: ${{ runner.temp }}/lite-kernel
+          if-no-files-found: error
